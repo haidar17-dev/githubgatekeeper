@@ -73,7 +73,6 @@ def urai_waktu_utc(nilai):
 
 
 def commit_dalam_rentang(objek_commit, mulai_utc, selesai_utc):
-    # Cek tanggal author/committer commit berada di rentang hari ini (WIB).
     commit = objek_commit.get("commit", {}) if isinstance(objek_commit, dict) else {}
     daftar_tanggal = [
         urai_waktu_utc(commit.get("author", {}).get("date")),
@@ -86,7 +85,6 @@ def commit_dalam_rentang(objek_commit, mulai_utc, selesai_utc):
 
 
 def cek_commit_pencarian(mulai_utc, selesai_utc):
-    # Cek commit hari ini via GitHub REST Search Commits API (bukan GraphQL).
     dari_utc = mulai_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     sampai_utc = selesai_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     api_berhasil = False

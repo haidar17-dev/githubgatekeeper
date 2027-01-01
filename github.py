@@ -8,13 +8,14 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-base_dir = Path(__file__).resolve().parent
-load_dotenv(base_dir / ".env")
+direktori_skrip = Path(__file__).resolve().parent
+load_dotenv(direktori_skrip / ".env")
 
-github_username = os.getenv("github_username")
-github_token = os.getenv("github_token")
+# Nama variabel environment tetap mengikuti isi .env.
+username_github = os.getenv("github_username")
+token_github = os.getenv("github_token")
 
-blocked_sites = [
+daftar_situs_diblokir = [
     "instagram.com",
     "www.instagram.com",
     "m.instagram.com",
@@ -29,220 +30,227 @@ blocked_sites = [
     "mobile.twitter.com",
 ]
 
-hosts_path = "/etc/hosts"
+lokasi_hosts = "/etc/hosts"
 # 0.0.0.0 / :: dipakai agar Firefox tidak menganggapnya localhost.
-redirect_ip = "0.0.0.0"
-redirect_ipv6 = "::"
-marker = "# tes"
-wib = timezone(timedelta(hours=7))
+ip_pengalihan = "0.0.0.0"
+ip_pengalihan_ipv6 = "::"
+penanda = "# tes"
+zona_wib = timezone(timedelta(hours=7))
 
-api_base = "https://api.github.com"
-api_version = "2022-11-28"
+alamat_dasar_api = "https://api.github.com"
+versi_api = "2022-11-28"
 
-firefox_policy_paths = [
+daftar_lokasi_policy_firefox = [
     Path("/usr/lib/firefox/distribution/policies.json"),
     Path("/usr/lib/firefox-esr/distribution/policies.json"),
     Path("/etc/firefox/policies/policies.json"),
 ]
 
 
-def github_headers():
-    headers = {
+def header_github():
+    header = {
         "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": api_version,
+        "X-GitHub-Api-Version": versi_api,
         "User-Agent": "githubgatekeeper/1.0",
     }
-    if github_token:
-        headers["Authorization"] = f"Bearer {github_token}"
-    return headers
+    if token_github:
+        header["Authorization"] = f"Bearer {token_github}"
+    return header
 
 
-def parse_utc(value):
-    if not value:
+def urai_waktu_utc(nilai):
+    if not nilai:
         return None
     try:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(
+        return datetime.strptime(nilai, "%Y-%m-%dT%H:%M:%SZ").replace(
             tzinfo=timezone.utc
         )
     except ValueError:
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return datetime.fromisoformat(nilai.replace("Z", "+00:00"))
         except ValueError:
             return None
 
 
-def commit_in_range(commit_obj, start_utc, end_utc):
+def commit_dalam_rentang(objek_commit, mulai_utc, selesai_utc):
     # Cek tanggal author/committer commit berada di rentang hari ini (WIB).
-    commit = commit_obj.get("commit", {}) if isinstance(commit_obj, dict) else {}
-    dates = [
-        parse_utc(commit.get("author", {}).get("date")),
-        parse_utc(commit.get("committer", {}).get("date")),
+    commit = objek_commit.get("commit", {}) if isinstance(objek_commit, dict) else {}
+    daftar_tanggal = [
+        urai_waktu_utc(commit.get("author", {}).get("date")),
+        urai_waktu_utc(commit.get("committer", {}).get("date")),
     ]
     return any(
-        d is not None and start_utc <= d <= end_utc
-        for d in dates
+        tanggal is not None and mulai_utc <= tanggal <= selesai_utc
+        for tanggal in daftar_tanggal
     )
 
 
-def check_search_commits(start_utc, end_utc):
+def cek_commit_pencarian(mulai_utc, selesai_utc):
     # Cek commit hari ini via GitHub REST Search Commits API (bukan GraphQL).
-    from_utc = start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-    to_utc = end_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-    api_ok = False
+    dari_utc = mulai_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    sampai_utc = selesai_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    api_berhasil = False
 
-    for qualifier in ("author-date", "committer-date"):
-        query = f"author:{github_username} {qualifier}:{from_utc}..{to_utc}"
+    for kualifikasi in ("author-date", "committer-date"):
+        kueri = (
+            f"author:{username_github} "
+            f"{kualifikasi}:{dari_utc}..{sampai_utc}"
+        )
         try:
-            response = requests.get(
-                f"{api_base}/search/commits",
+            respons = requests.get(
+                f"{alamat_dasar_api}/search/commits",
                 params={
-                    "q": query,
+                    "q": kueri,
                     "sort": "committer-date",
                     "order": "desc",
                     "per_page": 100,
                 },
-                headers=github_headers(),
+                headers=header_github(),
                 timeout=15,
             )
-        except requests.RequestException as e:
-            print(f"Gagal menghubungi GitHub Search API ({qualifier}): {e}")
+        except requests.RequestException as galat:
+            print(f"Gagal menghubungi GitHub Search API ({kualifikasi}): {galat}")
             continue
 
-        if response.status_code != 200:
+        if respons.status_code != 200:
             print(
-                f"GitHub Search API ({qualifier}) HTTP {response.status_code}: "
-                f"{response.text[:200]}"
+                f"GitHub Search API ({kualifikasi}) HTTP {respons.status_code}: "
+                f"{respons.text[:200]}"
             )
             continue
 
-        api_ok = True
-        items = response.json().get("items", [])
-        matches = [
-            item for item in items
-            if commit_in_range(item, start_utc, end_utc)
+        api_berhasil = True
+        butir = respons.json().get("items", [])
+        cocok = [
+            item for item in butir
+            if commit_dalam_rentang(item, mulai_utc, selesai_utc)
         ]
-        if matches:
+        if cocok:
             print(
                 f"Commit hari ini terdeteksi via REST Search API "
-                f"({qualifier}): {len(matches)} commit"
+                f"({kualifikasi}): {len(cocok)} commit"
             )
-            for item in matches[:3]:
-                repo = item.get("repository", {}).get("full_name", "?")
+            for item in cocok[:3]:
+                repositori = item.get("repository", {}).get("full_name", "?")
                 sha = item.get("sha", "")[:7]
-                date = item.get("commit", {}).get("author", {}).get("date")
-                print(f"  - {repo}@{sha} ({date})")
-            return True, api_ok
+                tanggal = item.get("commit", {}).get("author", {}).get("date")
+                print(f"  - {repositori}@{sha} ({tanggal})")
+            return True, api_berhasil
 
-    return False, api_ok
+    return False, api_berhasil
 
 
-def check_events_commits(start_utc, end_utc):
+def cek_commit_event(mulai_utc, selesai_utc):
     # Fallback via REST Events API untuk commit yang belum terindeks Search.
-    api_ok = False
+    api_berhasil = False
 
-    for page in range(1, 4):
+    for halaman in range(1, 4):
         try:
-            response = requests.get(
-                f"{api_base}/users/{github_username}/events",
-                params={"per_page": 100, "page": page},
-                headers=github_headers(),
+            respons = requests.get(
+                f"{alamat_dasar_api}/users/{username_github}/events",
+                params={"per_page": 100, "page": halaman},
+                headers=header_github(),
                 timeout=15,
             )
-        except requests.RequestException as e:
-            print(f"Gagal menghubungi GitHub Events API: {e}")
+        except requests.RequestException as galat:
+            print(f"Gagal menghubungi GitHub Events API: {galat}")
             break
 
-        if response.status_code != 200:
+        if respons.status_code != 200:
             print(
-                f"GitHub Events API HTTP {response.status_code}: "
-                f"{response.text[:200]}"
+                f"GitHub Events API HTTP {respons.status_code}: "
+                f"{respons.text[:200]}"
             )
             break
 
-        api_ok = True
-        events = response.json()
-        if not events:
+        api_berhasil = True
+        daftar_peristiwa = respons.json()
+        if not daftar_peristiwa:
             break
 
-        reached_older = False
-        for event in events:
-            created = parse_utc(event.get("created_at"))
-            if created is None:
+        sudah_lebih_lama = False
+        for peristiwa in daftar_peristiwa:
+            dibuat = urai_waktu_utc(peristiwa.get("created_at"))
+            if dibuat is None:
                 continue
-            if created < start_utc:
-                reached_older = True
+            if dibuat < mulai_utc:
+                sudah_lebih_lama = True
                 continue
-            if created > end_utc:
+            if dibuat > selesai_utc:
                 continue
-            if event.get("type") != "PushEvent":
+            if peristiwa.get("type") != "PushEvent":
                 continue
 
-            payload = event.get("payload", {})
-            commits = payload.get("commits") or []
-            if not commits:
-                if payload.get("size", 0) > 0:
+            muatan = peristiwa.get("payload", {})
+            daftar_commit = muatan.get("commits") or []
+            if not daftar_commit:
+                if muatan.get("size", 0) > 0:
                     print("Commit hari ini terdeteksi via REST Events API.")
-                    return True, api_ok
+                    return True, api_berhasil
                 continue
 
-            verified = False
-            unknown = False
-            for commit in commits[:20]:
+            terverifikasi = False
+            tidak_diketahui = False
+            for commit in daftar_commit[:20]:
                 url = commit.get("url")
                 if not url:
-                    unknown = True
+                    tidak_diketahui = True
                     continue
                 try:
-                    commit_resp = requests.get(
-                        url, headers=github_headers(), timeout=10
+                    respons_commit = requests.get(
+                        url, headers=header_github(), timeout=10
                     )
-                    if commit_resp.status_code != 200:
-                        unknown = True
+                    if respons_commit.status_code != 200:
+                        tidak_diketahui = True
                         continue
-                    if commit_in_range(commit_resp.json(), start_utc, end_utc):
-                        verified = True
+                    if commit_dalam_rentang(
+                        respons_commit.json(), mulai_utc, selesai_utc
+                    ):
+                        terverifikasi = True
                         break
                 except requests.RequestException:
-                    unknown = True
+                    tidak_diketahui = True
 
             # Jika verifikasi gagal karena error jaringan/API, anggap push sebagai
             # commit agar tidak salah blokir.
-            if verified or unknown:
+            if terverifikasi or tidak_diketahui:
                 print("Commit hari ini terdeteksi via REST Events API.")
-                return True, api_ok
+                return True, api_berhasil
 
-        if reached_older:
+        if sudah_lebih_lama:
             break
 
-    return False, api_ok
+    return False, api_berhasil
 
 
-def has_committed_today():
+def sudah_commit_hari_ini():
     # Cek apakah ada commit hari ini (zona WIB) dari semua repo via REST API.
-    if not github_username:
-        print("Error: github_username belum diisi di file .env.")
+    if not username_github:
+        print("Kesalahan: github_username belum diisi di file .env.")
         return None
 
-    now_wib = datetime.now(wib)
-    start_wib = now_wib.replace(hour=0, minute=0, second=0, microsecond=0)
-    end_wib = now_wib.replace(hour=23, minute=59, second=59, microsecond=999999)
-    start_utc = start_wib.astimezone(timezone.utc)
-    end_utc = end_wib.astimezone(timezone.utc)
+    sekarang_wib = datetime.now(zona_wib)
+    mulai_wib = sekarang_wib.replace(hour=0, minute=0, second=0, microsecond=0)
+    selesai_wib = sekarang_wib.replace(
+        hour=23, minute=59, second=59, microsecond=999999
+    )
+    mulai_utc = mulai_wib.astimezone(timezone.utc)
+    selesai_utc = selesai_wib.astimezone(timezone.utc)
 
     print(
-        f"Cek commit GitHub (REST API) untuk '{github_username}' "
-        f"hari ini WIB: {start_wib.isoformat()} s/d {end_wib.isoformat()}"
+        f"Cek commit GitHub (REST API) untuk '{username_github}' "
+        f"hari ini WIB: {mulai_wib.isoformat()} s/d {selesai_wib.isoformat()}"
     )
 
-    found, search_ok = check_search_commits(start_utc, end_utc)
-    if found:
+    ditemukan, pencarian_berhasil = cek_commit_pencarian(mulai_utc, selesai_utc)
+    if ditemukan:
         return True
 
-    found, events_ok = check_events_commits(start_utc, end_utc)
-    if found:
+    ditemukan, event_berhasil = cek_commit_event(mulai_utc, selesai_utc)
+    if ditemukan:
         return True
 
-    if search_ok or events_ok:
+    if pencarian_berhasil or event_berhasil:
         print("Tidak ada commit hari ini (zona WIB).")
         return False
 
@@ -250,17 +258,17 @@ def has_committed_today():
     return None
 
 
-def ensure_firefox_dns_policy():
+def pastikan_policy_dns_firefox():
     # Pastikan Firefox tidak memakai DoH/cache DNS yang membuat blokir tidak konsisten.
     target = None
-    for path in firefox_policy_paths:
-        if path.exists():
-            target = path
+    for lokasi in daftar_lokasi_policy_firefox:
+        if lokasi.exists():
+            target = lokasi
             break
     if target is None:
-        for path in firefox_policy_paths:
-            if path.parent.is_dir():
-                target = path
+        for lokasi in daftar_lokasi_policy_firefox:
+            if lokasi.parent.is_dir():
+                target = lokasi
                 break
     if target is None:
         if shutil.which("firefox") or Path("/usr/lib/firefox").exists():
@@ -275,11 +283,11 @@ def ensure_firefox_dns_policy():
         except (OSError, json.JSONDecodeError):
             data = {}
 
-    policies = data.setdefault("policies", {})
-    prefs = policies.setdefault("Preferences", {})
+    policy = data.setdefault("policies", {})
+    preferensi = policy.setdefault("Preferences", {})
 
-    new_doh = {"Enabled": False, "Locked": True}
-    new_prefs = {
+    doh_baru = {"Enabled": False, "Locked": True}
+    preferensi_baru = {
         # Matikan DoH dan cache DNS agar /etc/hosts tetap dipakai Firefox.
         "network.trr.mode": {"Value": 5, "Status": "locked"},
         "network.dnsCacheExpiration": {"Value": 0, "Status": "locked"},
@@ -287,16 +295,16 @@ def ensure_firefox_dns_policy():
         "network.dns.disablePrefetch": {"Value": True, "Status": "locked"},
     }
 
-    changed = False
-    if policies.get("DNSOverHTTPS") != new_doh:
-        policies["DNSOverHTTPS"] = new_doh
-        changed = True
-    for key, value in new_prefs.items():
-        if prefs.get(key) != value:
-            prefs[key] = value
-            changed = True
+    berubah = False
+    if policy.get("DNSOverHTTPS") != doh_baru:
+        policy["DNSOverHTTPS"] = doh_baru
+        berubah = True
+    for kunci, nilai in preferensi_baru.items():
+        if preferensi.get(kunci) != nilai:
+            preferensi[kunci] = nilai
+            berubah = True
 
-    if not changed:
+    if not berubah:
         return
 
     try:
@@ -304,81 +312,81 @@ def ensure_firefox_dns_policy():
         target.write_text(json.dumps(data, indent=2) + "\n")
         print(f"Konfigurasi DNS Firefox diperbarui: {target}")
         print("Restart Firefox agar perubahan DNS ini aktif.")
-    except OSError as e:
-        print(f"Gagal memperbarui konfigurasi DNS Firefox ({target}): {e}")
+    except OSError as galat:
+        print(f"Gagal memperbarui konfigurasi DNS Firefox ({target}): {galat}")
 
 
-def is_managed_hosts_line(line):
-    # Deteksi entri lama milik skrip ini, termasuk yang belum punya marker.
-    if marker in line:
+def baris_hosts_terkelola(baris):
+    # Deteksi entri lama milik skrip ini, termasuk yang belum punya penanda.
+    if penanda in baris:
         return True
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#"):
+    baris_bersih = baris.strip()
+    if not baris_bersih or baris_bersih.startswith("#"):
         return False
-    parts = stripped.split("#", 1)[0].split()
-    if len(parts) < 2:
+    bagian = baris_bersih.split("#", 1)[0].split()
+    if len(bagian) < 2:
         return False
-    return all(host in blocked_sites for host in parts[1:])
+    return all(host in daftar_situs_diblokir for host in bagian[1:])
 
 
-def update_hosts(block: bool):
+def perbarui_hosts(blokir: bool):
     try:
-        with open(hosts_path, "r") as file:
-            lines = file.readlines()
-    except OSError as e:
-        print(f"Gagal membaca {hosts_path}: {e}")
+        with open(lokasi_hosts, "r") as file:
+            daftar_baris = file.readlines()
+    except OSError as galat:
+        print(f"Gagal membaca {lokasi_hosts}: {galat}")
         return
 
-    new_lines = [
-        line for line in lines
-        if not is_managed_hosts_line(line)
+    baris_baru = [
+        baris for baris in daftar_baris
+        if not baris_hosts_terkelola(baris)
     ]
 
-    if block:
-        if new_lines and not new_lines[-1].endswith("\n"):
-            new_lines[-1] += "\n"
-        for site in blocked_sites:
-            new_lines.append(f"{redirect_ip} {site} {marker} ipv4\n")
-            new_lines.append(f"{redirect_ipv6} {site} {marker} ipv6\n")
-        status = "DIBLOKIR (Belum ada commit hari ini)"
+    if blokir:
+        if baris_baru and not baris_baru[-1].endswith("\n"):
+            baris_baru[-1] += "\n"
+        for situs in daftar_situs_diblokir:
+            baris_baru.append(f"{ip_pengalihan} {situs} {penanda} ipv4\n")
+            baris_baru.append(f"{ip_pengalihan_ipv6} {situs} {penanda} ipv6\n")
+        status = "DIBLOKIR (Gak ada commit hari ini)"
     else:
         status = "DIBUKA (Terimakasih sudah commit 😊🙏)"
 
-    if new_lines != lines:
+    if baris_baru != daftar_baris:
         try:
-            with open(hosts_path, "w") as file:
-                file.writelines(new_lines)
+            with open(lokasi_hosts, "w") as file:
+                file.writelines(baris_baru)
         except PermissionError:
             print(
-                f"Tidak punya izin menulis {hosts_path}. "
+                f"Tidak punya izin menulis {lokasi_hosts}. "
                 "Jalankan skrip dengan sudo/root."
             )
             return
-        except OSError as e:
-            print(f"Gagal menulis {hosts_path}: {e}")
+        except OSError as galat:
+            print(f"Gagal menulis {lokasi_hosts}: {galat}")
             return
         print(f"Status diperbarui: {status}")
     else:
-        print(f"Gak ada perubahan. Status: {status}")
+        print(f"Tidak ada perubahan. Status: {status}")
 
-    ensure_firefox_dns_policy()
-    flush_dns()
+    pastikan_policy_dns_firefox()
+    bersihkan_cache_dns()
 
 
-def flush_dns():
+def bersihkan_cache_dns():
     # Flush cache DNS sistem agar perubahan /etc/hosts langsung terbaca.
-    commands = [
+    daftar_perintah = [
         ["resolvectl", "flush-caches"],
         ["systemd-resolve", "--flush-caches"],
         ["nscd", "-i", "hosts"],
     ]
-    for cmd in commands:
-        executable = shutil.which(cmd[0])
+    for perintah in daftar_perintah:
+        executable = shutil.which(perintah[0])
         if not executable:
             continue
         try:
             subprocess.run(
-                [executable, *cmd[1:]],
+                [executable, *perintah[1:]],
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -388,10 +396,10 @@ def flush_dns():
 
 
 if __name__ == "__main__":
-    committed = has_committed_today()
-    if committed is True:
-        update_hosts(block=False)
-    elif committed is False:
-        update_hosts(block=True)
+    hasil_commit = sudah_commit_hari_ini()
+    if hasil_commit is True:
+        perbarui_hosts(blokir=False)
+    elif hasil_commit is False:
+        perbarui_hosts(blokir=True)
     else:
         print("Status commit tidak bisa dipastikan; /etc/hosts tidak diubah.")

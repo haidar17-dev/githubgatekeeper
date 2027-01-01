@@ -8,15 +8,12 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+base_dir = Path(__file__).resolve().parent
+load_dotenv(base_dir / ".env")
 
 github_username = os.getenv("github_username")
 github_token = os.getenv("github_token")
 
-# Varian domain yang dipakai Firefox (apex, www, dan subdomain mobile).
-# Semua entri ini ditulis sebagai IPv4 + IPv6 di /etc/hosts supaya Firefox
-# tidak jatuh ke koneksi IPv6 asli saat hanya IPv4 yang diblokir.
 blocked_sites = [
     "instagram.com",
     "www.instagram.com",
@@ -33,18 +30,16 @@ blocked_sites = [
 ]
 
 hosts_path = "/etc/hosts"
-# Pakai 0.0.0.0 / :: (= alamat tidak valid/tidak bisa dituju), bukan
-# 127.0.0.1 / ::1 yang dianggap "localhost" oleh Firefox.
+# 0.0.0.0 / :: dipakai agar Firefox tidak menganggapnya localhost.
 redirect_ip = "0.0.0.0"
 redirect_ipv6 = "::"
 marker = "# tes"
 wib = timezone(timedelta(hours=7))
 
-API_BASE = "https://api.github.com"
-API_VERSION = "2022-11-28"
+api_base = "https://api.github.com"
+api_version = "2022-11-28"
 
-# File policy Firefox (Linux Mint memakai Firefox dari /usr/lib/firefox).
-FIREFOX_POLICY_PATHS = [
+firefox_policy_paths = [
     Path("/usr/lib/firefox/distribution/policies.json"),
     Path("/usr/lib/firefox-esr/distribution/policies.json"),
     Path("/etc/firefox/policies/policies.json"),
@@ -54,7 +49,7 @@ FIREFOX_POLICY_PATHS = [
 def github_headers():
     headers = {
         "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": API_VERSION,
+        "X-GitHub-Api-Version": api_version,
         "User-Agent": "githubgatekeeper/1.0",
     }
     if github_token:
@@ -77,7 +72,7 @@ def parse_utc(value):
 
 
 def commit_in_range(commit_obj, start_utc, end_utc):
-    """Cek tanggal author/committer commit berada di rentang hari ini (WIB)."""
+    # Cek tanggal author/committer commit berada di rentang hari ini (WIB).
     commit = commit_obj.get("commit", {}) if isinstance(commit_obj, dict) else {}
     dates = [
         parse_utc(commit.get("author", {}).get("date")),
@@ -90,18 +85,16 @@ def commit_in_range(commit_obj, start_utc, end_utc):
 
 
 def check_search_commits(start_utc, end_utc):
-    """Cek commit hari ini via GitHub REST Search Commits API (bukan GraphQL)."""
+    # Cek commit hari ini via GitHub REST Search Commits API (bukan GraphQL).
     from_utc = start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     to_utc = end_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     api_ok = False
 
-    # Cek berdasarkan author-date dulu, lalu committer-date.
-    # Keduanya REST endpoint yang sama: GET /search/commits.
     for qualifier in ("author-date", "committer-date"):
         query = f"author:{github_username} {qualifier}:{from_utc}..{to_utc}"
         try:
             response = requests.get(
-                f"{API_BASE}/search/commits",
+                f"{api_base}/search/commits",
                 params={
                     "q": query,
                     "sort": "committer-date",
@@ -144,13 +137,13 @@ def check_search_commits(start_utc, end_utc):
 
 
 def check_events_commits(start_utc, end_utc):
-    """Fallback via REST Events API untuk commit yang belum terindeks Search."""
+    # Fallback via REST Events API untuk commit yang belum terindeks Search.
     api_ok = False
 
     for page in range(1, 4):
         try:
             response = requests.get(
-                f"{API_BASE}/users/{github_username}/events",
+                f"{api_base}/users/{github_username}/events",
                 params={"per_page": 100, "page": page},
                 headers=github_headers(),
                 timeout=15,
@@ -212,8 +205,8 @@ def check_events_commits(start_utc, end_utc):
                 except requests.RequestException:
                     unknown = True
 
-            # Kalau verifikasi gagal karena error jaringan/API, anggap push hari ini
-            # sebagai commit agar tidak salah blokir.
+            # Jika verifikasi gagal karena error jaringan/API, anggap push sebagai
+            # commit agar tidak salah blokir.
             if verified or unknown:
                 print("Commit hari ini terdeteksi via REST Events API.")
                 return True, api_ok
@@ -225,7 +218,7 @@ def check_events_commits(start_utc, end_utc):
 
 
 def has_committed_today():
-    """Mengecek apakah ada commit hari ini (zona WIB) dari semua repo via REST API."""
+    # Cek apakah ada commit hari ini (zona WIB) dari semua repo via REST API.
     if not github_username:
         print("Error: github_username belum diisi di file .env.")
         return None
@@ -258,14 +251,14 @@ def has_committed_today():
 
 
 def ensure_firefox_dns_policy():
-    """Pastikan Firefox tidak memakai DoH/cache DNS yang membuat blokir tidak konsisten."""
+    # Pastikan Firefox tidak memakai DoH/cache DNS yang membuat blokir tidak konsisten.
     target = None
-    for path in FIREFOX_POLICY_PATHS:
+    for path in firefox_policy_paths:
         if path.exists():
             target = path
             break
     if target is None:
-        for path in FIREFOX_POLICY_PATHS:
+        for path in firefox_policy_paths:
             if path.parent.is_dir():
                 target = path
                 break
@@ -287,9 +280,8 @@ def ensure_firefox_dns_policy():
 
     new_doh = {"Enabled": False, "Locked": True}
     new_prefs = {
-        # Matikan DNS-over-HTTPS supaya /etc/hosts tetap dipakai Firefox.
+        # Matikan DoH dan cache DNS agar /etc/hosts tetap dipakai Firefox.
         "network.trr.mode": {"Value": 5, "Status": "locked"},
-        # Jangan cache DNS lama di Firefox.
         "network.dnsCacheExpiration": {"Value": 0, "Status": "locked"},
         "network.dnsCacheExpirationGracePeriod": {"Value": 0, "Status": "locked"},
         "network.dns.disablePrefetch": {"Value": True, "Status": "locked"},
@@ -317,7 +309,7 @@ def ensure_firefox_dns_policy():
 
 
 def is_managed_hosts_line(line):
-    """Deteksi entri lama milik skrip ini, termasuk yang belum punya marker."""
+    # Deteksi entri lama milik skrip ini, termasuk yang belum punya marker.
     if marker in line:
         return True
     stripped = line.strip()
@@ -326,12 +318,10 @@ def is_managed_hosts_line(line):
     parts = stripped.split("#", 1)[0].split()
     if len(parts) < 2:
         return False
-    # Baris dianggap milik skrip jika semua hostname-nya ada di blocked_sites.
     return all(host in blocked_sites for host in parts[1:])
 
 
 def update_hosts(block: bool):
-    # Menambahkan atau menghapus domain dari hosts_path
     try:
         with open(hosts_path, "r") as file:
             lines = file.readlines()
@@ -339,7 +329,6 @@ def update_hosts(block: bool):
         print(f"Gagal membaca {hosts_path}: {e}")
         return
 
-    # Hapus entri lama yang dibuat oleh skrip ini (termasuk format lama 127.0.0.1)
     new_lines = [
         line for line in lines
         if not is_managed_hosts_line(line)
@@ -355,7 +344,6 @@ def update_hosts(block: bool):
     else:
         status = "DIBUKA (Terimakasih sudah commit 😊🙏)"
 
-    # Tulis ulang jika ada perubahan
     if new_lines != lines:
         try:
             with open(hosts_path, "w") as file:
@@ -373,14 +361,12 @@ def update_hosts(block: bool):
     else:
         print(f"Gak ada perubahan. Status: {status}")
 
-    # Pastikan Firefox tidak bypass /etc/hosts lewat DoH/cache internal.
     ensure_firefox_dns_policy()
     flush_dns()
 
 
 def flush_dns():
-    # Membersihkan DNS cache sistem (systemd-resolved, nscd, dll) agar
-    # perubahan /etc/hosts langsung terbaca oleh Firefox.
+    # Flush cache DNS sistem agar perubahan /etc/hosts langsung terbaca.
     commands = [
         ["resolvectl", "flush-caches"],
         ["systemd-resolve", "--flush-caches"],
